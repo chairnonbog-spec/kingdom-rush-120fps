@@ -10,9 +10,10 @@ Patches the LÖVE 0.10.2 .love archive appended to each game's exe:
                                       never runs in slow motion below 120 fps
 
 Usage:
-  py kr120fps_patch.py                    # apply to the three default Steam installs
-  py kr120fps_patch.py --action status    # inspect patch state
-  py kr120fps_patch.py --action restore   # restore original exes from backup
+  py kr120fps_gui.py [exe]              # GUI (also the one-click exe)
+  py kr120fps_patch.py                  # apply to the three default Steam installs
+  py kr120fps_patch.py --action status  # inspect patch state
+  py kr120fps_patch.py --action restore # restore original exes from backup
   py kr120fps_patch.py --action apply --exe "D:\\path\\Kingdom Rush.exe" ...
 """
 import argparse
@@ -25,7 +26,7 @@ import sys
 import zipfile
 import zlib
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 if getattr(sys, "frozen", False):
     HERE = os.path.dirname(sys.executable)
@@ -92,15 +93,26 @@ def _steam_libraries():
     return out
 
 
-def discover_exes():
-    found = []
+def discover_games():
+    """Return {1: exe_path, 2: exe_path, 3: exe_path} for installed Steam games."""
+    found = {}
     for lib in _steam_libraries():
         common = os.path.join(lib, "steamapps", "common")
-        for folder, exe in GAME_EXES:
+        for i, (folder, exe) in enumerate(GAME_EXES, 1):
+            if i in found:
+                continue
             p = os.path.join(common, folder, exe)
-            if os.path.isfile(p) and p not in found:
-                found.append(p)
-    return found or list(FALLBACK_EXES)
+            if os.path.isfile(p):
+                found[i] = p
+    for i, p in enumerate(FALLBACK_EXES, 1):
+        if i not in found and os.path.isfile(p):
+            found[i] = p
+    return found
+
+
+def discover_exes():
+    games = discover_games()
+    return [games[i] for i in sorted(games)] or list(FALLBACK_EXES)
 
 
 def parse_exe(data):
@@ -178,17 +190,44 @@ def build_patched(pe, entries, replacements, out_path):
         out.close()
 
 
-def read_archive(exe_path):
-    with zipfile.ZipFile(exe_path) as z:
-        return {name: z.read(name) for name in z.namelist()}
-
-
 def main_file_state(main_bytes):
     if main_bytes.startswith(b"\x1bLJ"):
         return "original"
     if MARKER in main_bytes:
         return "patched"
     return "unknown"
+
+
+def inspect_exe(exe):
+    """Inspect a game exe cheaply (only reads main.lua from the archive)."""
+    exe = (exe or "").strip().strip('"')
+    info = {"state": "missing", "detail": "文件不存在", "backup": None, "exe": exe}
+    if not exe or not os.path.isfile(exe):
+        return info
+    for bak in (exe + ".kr120.orig.bak", exe + ".120fps.bak"):
+        if os.path.isfile(bak):
+            info["backup"] = bak
+            break
+    try:
+        with zipfile.ZipFile(exe) as z:
+            names = set(z.namelist())
+            if "main.lua" not in names:
+                info["state"] = "unknown"
+                info["detail"] = "不是 Kingdom Rush/LÖVE 融合 exe（未找到 main.lua）"
+                return info
+            state = main_file_state(z.read("main.lua"))
+    except Exception as e:
+        info["state"] = "error"
+        info["detail"] = "无法读取：%s" % e
+        return info
+    info["state"] = state
+    if state == "original":
+        info["detail"] = "原始未修改的游戏文件"
+    elif state == "patched":
+        info["detail"] = "已应用 120 FPS 补丁"
+    else:
+        info["detail"] = "main.lua 既不是原版字节码，也不包含本补丁"
+    return info
 
 
 def sha256(path):
@@ -199,95 +238,105 @@ def sha256(path):
     return h.hexdigest()
 
 
-def apply_one(exe):
-    print("\n== %s" % exe)
-    if not os.path.isfile(exe):
-        print("  [skip] exe not found")
-        return False
-    z = read_archive(exe)
-    if "main.lua" not in z:
-        print("  [skip] main.lua not found in archive")
-        return False
-    state = main_file_state(z["main.lua"])
-    if state == "patched":
-        print("  [ok] already patched")
-        return True
-    if state != "original":
-        print("  [skip] unrecognized main.lua")
-        return False
-    for entry in REPLACEMENTS:
-        if entry not in z:
-            print("  [skip] archive entry missing: %s" % entry)
-            return False
+def _remove_quiet(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def apply_patch(exe):
+    """Apply the patch. Returns (ok, message)."""
+    exe = (exe or "").strip().strip('"')
+    if not exe or not os.path.isfile(exe):
+        return False, "找不到游戏文件：%s" % exe
+    info = inspect_exe(exe)
+    if info["state"] == "patched":
+        return True, "该游戏已经打过补丁，无需重复操作。"
+    if info["state"] != "original":
+        return False, "无法打补丁：%s" % info["detail"]
+    try:
+        with zipfile.ZipFile(exe) as z:
+            names = set(z.namelist())
+    except Exception as e:
+        return False, "无法读取游戏文件：%s" % e
+    missing = [entry for entry in REPLACEMENTS if entry not in names]
+    if missing:
+        return False, "游戏版本不匹配，缺少归档条目：%s" % ", ".join(missing)
 
     replacements = {}
     for entry, fname in REPLACEMENTS.items():
         p = os.path.join(PATCH_DIR, fname)
         if not os.path.isfile(p):
-            print("  [error] patch source missing: %s" % p)
-            return False
-        replacements[entry] = open(p, "rb").read()
+            return False, "补丁资源缺失：%s" % p
+        with open(p, "rb") as f:
+            replacements[entry] = f.read()
 
-    data = open(exe, "rb").read()
-    pe, entries = parse_exe(data)
     tmp = exe + ".kr120.tmp"
-    build_patched(pe, entries, replacements, tmp)
-    # validate rebuilt archive before touching the original
-    with zipfile.ZipFile(tmp) as zz:
-        if zz.testzip() is not None:
-            os.remove(tmp)
-            print("  [error] rebuilt archive failed CRC check")
-            return False
-        if MARKER not in zz.read("main.lua"):
-            os.remove(tmp)
-            print("  [error] patched main.lua check failed")
-            return False
-
-    bak = exe + ".120fps.bak"
-    if not os.path.isfile(bak):
-        shutil.copy2(exe, bak)
-    elif sha256(bak) != sha256(exe):
-        alt = exe + ".kr120.orig.bak"
-        shutil.copy2(exe, alt)
-        print("  [info] existing .120fps.bak differs; saved original to %s" % os.path.basename(alt))
     try:
+        with open(exe, "rb") as f:
+            data = f.read()
+        pe, entries = parse_exe(data)
+        build_patched(pe, entries, replacements, tmp)
+        with zipfile.ZipFile(tmp) as zz:
+            if zz.testzip() is not None:
+                raise ValueError("重建归档未通过 CRC 校验")
+            if MARKER not in zz.read("main.lua"):
+                raise ValueError("补丁标记校验失败")
+        bak = exe + ".120fps.bak"
+        if not os.path.isfile(bak):
+            shutil.copy2(exe, bak)
+        elif sha256(bak) != sha256(exe):
+            shutil.copy2(exe, exe + ".kr120.orig.bak")
         os.replace(tmp, exe)
     except PermissionError:
-        os.remove(tmp)
-        print("  [error] cannot replace exe (is the game running?)")
-        return False
-    print("  [done] patched (sha256 %s)" % sha256(exe)[:16])
-    return True
+        _remove_quiet(tmp)
+        return False, "无法替换 exe：请先完全退出游戏，或以管理员身份运行本工具。"
+    except Exception as e:
+        _remove_quiet(tmp)
+        return False, "打补丁失败：%s" % e
+    return True, "补丁已成功应用（SHA256 %s）。\n\n启动游戏后，在启动器设置 → 每秒帧数中选择 120，再点击开始。" % sha256(exe)[:16]
 
 
-def restore_one(exe):
-    print("\n== %s" % exe)
+def restore_patch(exe):
+    """Restore the original exe from backup. Returns (ok, message)."""
+    exe = (exe or "").strip().strip('"')
+    if not exe or not os.path.isfile(exe):
+        return False, "找不到游戏文件：%s" % exe
     for bak in (exe + ".kr120.orig.bak", exe + ".120fps.bak"):
         if os.path.isfile(bak):
             try:
                 shutil.copy2(bak, exe)
             except PermissionError:
-                print("  [error] cannot replace exe (is the game running?)")
-                return False
-            print("  [restored] from %s" % os.path.basename(bak))
-            return True
-    print("  [skip] no backup found")
-    return False
+                return False, "无法还原 exe：请先完全退出游戏，或以管理员身份运行本工具。"
+            except Exception as e:
+                return False, "还原失败：%s" % e
+            return True, "已从 %s 还原为原版 exe。" % os.path.basename(bak)
+    return False, "未找到备份文件（.120fps.bak），无法还原。"
+
+
+def apply_one(exe):
+    print("\n== %s" % exe)
+    ok, msg = apply_patch(exe)
+    print("  [%s] %s" % ("done" if ok else "error", msg))
+    return ok
+
+
+def restore_one(exe):
+    print("\n== %s" % exe)
+    ok, msg = restore_patch(exe)
+    print("  [%s] %s" % ("restored" if ok else "error", msg))
+    return ok
 
 
 def status_one(exe):
     print("\n== %s" % exe)
-    if not os.path.isfile(exe):
-        print("  missing")
-        return
-    try:
-        z = read_archive(exe)
-        print("  state: %s" % main_file_state(z.get("main.lua", b"")))
-    except Exception as e:
-        print("  error: %s" % e)
-    for bak in (exe + ".kr120.orig.bak", exe + ".120fps.bak"):
-        if os.path.isfile(bak):
-            print("  backup: %s" % os.path.basename(bak))
+    info = inspect_exe(exe)
+    print("  state: %s" % info["state"])
+    if info["detail"]:
+        print("  detail: %s" % info["detail"])
+    if info["backup"]:
+        print("  backup: %s" % os.path.basename(info["backup"]))
 
 
 def main():
