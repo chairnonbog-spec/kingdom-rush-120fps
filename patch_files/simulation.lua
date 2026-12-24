@@ -73,12 +73,15 @@ simulation = {
 		end
 
 		local tl = d.tick_length
+		local speed = d.speed_mult or 1
+		local scaled_dt = dt * speed
+
 		d.dt = dt
-		d.ts = d.ts + dt
-		d.to = d.to + dt
+		d.ts = d.ts + scaled_dt
+		d.to = d.to + scaled_dt
 
 		local ticks = 0
-		local max_ticks = d.paused and 1 or 4
+		local max_ticks = d.paused and 1 or (8 * speed)
 
 		while tl < d.to and ticks < max_ticks do
 			d.to = d.to - tl

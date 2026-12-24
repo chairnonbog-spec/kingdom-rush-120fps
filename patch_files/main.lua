@@ -192,6 +192,205 @@ local function close_log()
 	end
 end
 
+local kr_speed_hooked = nil
+local kr_speed_overlay_cls = nil
+local kr_speed_widths = {
+	1, 2, 3, 4, 5, 6, 6, 6, 5, 4, 3, 2, 1
+}
+local kr_speed_palette_normal = {
+	{255, 255, 255}, {255, 255, 255}, {255, 255, 255}, {255, 255, 255}, {255, 255, 255},
+	{236, 229, 190},
+	{232, 223, 176}, {232, 223, 176}, {232, 223, 176}, {232, 223, 176},
+	{213, 205, 161}, {188, 181, 142}, {182, 175, 138}
+}
+local kr_speed_palette_gold = {
+	{255, 249, 196}, {255, 249, 196}, {255, 249, 196}, {254, 246, 184}, {251, 205, 24},
+	{251, 203, 13}, {251, 203, 13}, {251, 203, 13}, {251, 203, 13},
+	{245, 193, 11}, {222, 150, 6}, {209, 126, 3}, {209, 126, 3}
+}
+
+local function kr_speed_overlay_class()
+	if kr_speed_overlay_cls then
+		return kr_speed_overlay_cls
+	end
+
+	local class = require("middleclass")
+	local G = love.graphics
+	local C = class("KrSpeedIconOverlay", KView)
+
+	function C:initialize(button)
+		KView.initialize(self)
+
+		self.button = button
+		self.size = button.size
+		self.propagate_on_click = true
+		self.propagate_on_down = true
+		self.propagate_on_up = true
+		self.propagate_on_enter = true
+		self.propagate_on_touch_down = true
+		self.propagate_on_touch_up = true
+		self.propagate_on_touch_move = true
+	end
+
+	function C:_draw_self()
+		local b = self.button
+		local ss = b and b.image_ss
+
+		if not ss then
+			return
+		end
+
+		local rs = ss.ref_scale or 1
+		local trim = ss.trim
+		local quad = ss.f_quad
+		local fx, fy = quad[3], quad[4]
+		local vx, vy = trim[1] * rs, trim[2] * rs
+		local is_hd = fx >= 48
+		local mx0, my0, mx1, my1, mr, mg, mb, radius
+
+		if is_hd then
+			mx0, my0, mx1, my1 = 16, 13, 38, 37
+			mr, mg, mb = 27, 21, 16
+			radius = 2 * rs
+		else
+			mx0, my0, mx1, my1 = 11, 9, 29, 27
+			mr, mg, mb = 35, 28, 23
+			radius = 0
+		end
+
+		local x0 = vx + mx0 * rs
+		local y0 = vy + my0 * rs
+		local w = (mx1 - mx0) * rs
+		local h = (my1 - my0) * rs
+		local cr, cg, cb, ca = G.getColor()
+
+		G.setColor(mr, mg, mb, ca)
+
+		if radius > 0 then
+			G.rectangle("fill", x0, y0, w, h, radius, radius, 4)
+		else
+			G.rectangle("fill", x0, y0, w, h)
+		end
+
+		local gold = b.image_name == "pause_btn_0002"
+		local pal = gold and kr_speed_palette_gold or kr_speed_palette_normal
+		local cell = math.min(w / 15, h / 15)
+		local ox = x0 + (w - 15 * cell) * 0.5
+		local oy = y0 + (h - 15 * cell) * 0.5
+
+		for r = 1, 13 do
+			local col = pal[r]
+
+			G.setColor(col[1], col[2], col[3], ca)
+
+			local ww = kr_speed_widths[r] * cell
+			local yy = oy + r * cell
+
+			G.rectangle("fill", ox + cell, yy, ww, cell)
+			G.rectangle("fill", ox + 8 * cell, yy, ww, cell)
+		end
+
+		G.setColor(cr, cg, cb, ca)
+	end
+
+	kr_speed_overlay_cls = C
+
+	return C
+end
+
+local function kr_speed_attach(gui)
+	if not gui or not gui.hud_pause or not gui.game then
+		return
+	end
+
+	local pause = gui.hud_pause
+	local store = gui.game.store
+	local V = require("klua.vector")
+	local v = V.v
+	local S = require("sound_db")
+
+	store.speed_mult = 1
+
+	local speed = KImageView:new("pause_base")
+	local sx = pause.scale and pause.scale.x or 1
+
+	if sx == 0 then
+		sx = 1
+	end
+
+	speed.pos = v(-64 / sx, 0)
+
+	local button = KImageButton:new("pause_btn_0001", "pause_btn_0002", "pause_btn_0002")
+
+	button.anchor = v(button.size.x / 2, 0)
+	button.pos = v(speed.size.x / 2, 25)
+	speed:add_child(button)
+
+	local Overlay = kr_speed_overlay_class()
+	local overlay = Overlay:new(button)
+
+	overlay.pos = v(0, 0)
+	button:add_child(overlay)
+
+	local function refresh_image()
+		if store.speed_mult == 2 then
+			button.default_image_name = "pause_btn_0002"
+			button:set_image("pause_btn_0002")
+		else
+			button.default_image_name = "pause_btn_0001"
+			button:set_image("pause_btn_0001")
+		end
+
+		button.hover_image_name = "pause_btn_0002"
+		button.click_image_name = "pause_btn_0002"
+	end
+
+	function button.on_click()
+		S:queue("GUIButtonCommon")
+
+		if store.speed_mult == 2 then
+			store.speed_mult = 1
+		else
+			store.speed_mult = 2
+		end
+
+		refresh_image()
+	end
+
+	pause:add_child(speed)
+	gui.hud_speed = speed
+	gui.kr_speed_btn = button
+	refresh_image()
+end
+
+local function kr_install_speed_patch()
+	if kr_speed_hooked then
+		return
+	end
+
+	local ok, gg = pcall(require, "game_gui")
+
+	if not ok or type(gg) ~= "table" then
+		log.error("kr_speed: failed to load game_gui: %s", tostring(gg))
+
+		return
+	end
+
+	kr_speed_hooked = true
+
+	local orig_init = gg.init
+
+	function gg:init(...)
+		orig_init(self, ...)
+
+		local ok2, err = pcall(kr_speed_attach, self)
+
+		if not ok2 then
+			log.error("kr_speed: attach failed: %s", tostring(err))
+		end
+	end
+end
+
 local function load_director()
 	love.window.setMode(main.params.width, main.params.height, {
 		centered = false,
@@ -219,6 +418,7 @@ local function load_director()
 
 	local director = require("director")
 
+	kr_install_speed_patch()
 	director:init(main.params)
 
 	main.handler = director

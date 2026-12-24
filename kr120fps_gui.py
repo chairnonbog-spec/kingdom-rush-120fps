@@ -217,12 +217,12 @@ class PatchGUI:
         self.status_label.configure(text=text, foreground=color)
 
         if state == "original":
-            detail = "游戏为原始版本，可点击“打补丁”应用 120 FPS 补丁。"
+            detail = "游戏为原始版本，可点击“打补丁”应用 120 FPS + 倍速补丁。"
         elif state == "patched":
             if self.info.get("backup"):
-                detail = "120 FPS 补丁已生效，可点击“还原原版”恢复原始 exe。"
+                detail = "120 FPS 与倍速补丁已生效，可点击“还原原版”恢复原始 exe。"
             else:
-                detail = "120 FPS 补丁已生效，但未找到备份文件（.120fps.bak），还原可能失败。"
+                detail = "120 FPS 与倍速补丁已生效，但未找到备份文件（.120fps.bak），还原可能失败。"
         elif state == "empty":
             detail = "请先选择游戏版本，并指定对应的游戏 exe 路径。"
         else:
