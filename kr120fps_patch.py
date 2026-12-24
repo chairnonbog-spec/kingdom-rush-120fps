@@ -4,7 +4,8 @@
 Patches the LÖVE 0.10.2 .love archive appended to each game's exe:
   * main.lua              : precise frame limiter (hybrid sleep+spin), re-applies
                             fps settings immediately after the launcher dialog,
-                            injects a 2x speed toggle button next to pause
+                            speed / time-stop buttons, level timer, skill
+                            countdowns, battle stats, advanced settings & hotkeys
   * all-desktop/screen_settings.lua : adds the "120" fps option (launcher)
   * lib/klove/animation_db.lua      : reads the live TICK_LENGTH
   * lib/klove/simulation.lua        : bounded catch-up ticks so the simulation
@@ -28,7 +29,7 @@ import sys
 import zipfile
 import zlib
 
-VERSION = "1.2"
+VERSION = "1.3"
 
 if getattr(sys, "frozen", False):
     HERE = os.path.dirname(sys.executable)
@@ -226,7 +227,7 @@ def inspect_exe(exe):
     if state == "original":
         info["detail"] = "原始未修改的游戏文件"
     elif state == "patched":
-        info["detail"] = "已应用 120 FPS 补丁"
+        info["detail"] = "已应用 120 FPS 增强补丁"
     else:
         info["detail"] = "main.lua 既不是原版字节码，也不包含本补丁"
     return info
@@ -297,7 +298,7 @@ def apply_patch(exe):
     except Exception as e:
         _remove_quiet(tmp)
         return False, "打补丁失败：%s" % e
-    return True, "补丁已成功应用（SHA256 %s）。\n\n启动游戏后，在启动器设置 → 每秒帧数中选择 120，再点击开始。\n进入关卡后，右上角暂停按钮旁新增「倍速」按钮，点击可在 1x / 2x 之间切换。" % sha256(exe)[:16]
+    return True, "补丁已成功应用（SHA256 %s）。\n\n启动游戏后，在启动器设置 → 每秒帧数中选择 120，再点击开始。\n进入关卡后，右上角暂停按钮旁新增「倍速」与「时停」按钮，点击可在 1x / 2x / 0.5x 之间切换。" % sha256(exe)[:16]
 
 
 def restore_patch(exe):
