@@ -22,6 +22,12 @@
 
 ## 使用方法
 
+### 一键 exe（推荐）
+
+前往 [Releases](../../releases) 下载 `kr120fps_patch.exe`，双击运行即可自动查找 Steam 库中的三代游戏并打补丁。完成后进入游戏，在启动器设置的“每秒帧数”中选择 **120**，点击“开始”。
+
+### 命令行（Python 脚本）
+
 ```powershell
 # 应用到默认 Steam 库路径下的三代游戏
 py kr120fps_patch.py

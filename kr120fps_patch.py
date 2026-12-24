@@ -18,15 +18,21 @@ Usage:
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import struct
 import sys
-import time
 import zipfile
 import zlib
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PATCH_DIR = os.path.join(HERE, "patch_files")
+VERSION = "1.0"
+
+if getattr(sys, "frozen", False):
+    HERE = os.path.dirname(sys.executable)
+    PATCH_DIR = os.path.join(getattr(sys, "_MEIPASS", HERE), "patch_files")
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
+    PATCH_DIR = os.path.join(HERE, "patch_files")
 
 REPLACEMENTS = {
     "main.lua": "main.lua",
@@ -35,13 +41,66 @@ REPLACEMENTS = {
     "lib/klove/simulation.lua": "simulation.lua",
 }
 
-DEFAULT_EXES = [
+GAME_EXES = [
+    ("Kingdom Rush", "Kingdom Rush.exe"),
+    ("Kingdom Rush Frontiers", "Kingdom Rush Frontiers.exe"),
+    ("Kingdom Rush Origins", "Kingdom Rush Origins.exe"),
+]
+
+FALLBACK_EXES = [
     r"E:\SteamLibrary\steamapps\common\Kingdom Rush\Kingdom Rush.exe",
     r"E:\SteamLibrary\steamapps\common\Kingdom Rush Frontiers\Kingdom Rush Frontiers.exe",
     r"E:\SteamLibrary\steamapps\common\Kingdom Rush Origins\Kingdom Rush Origins.exe",
 ]
 
 MARKER = b"kr_precise_wait"
+
+
+def _steam_libraries():
+    libs = []
+    steam_root = None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            steam_root = winreg.QueryValueEx(key, "SteamPath")[0]
+    except Exception:
+        pass
+    if not steam_root:
+        for p in (r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"):
+            if os.path.isdir(p):
+                steam_root = p
+                break
+    if steam_root:
+        libs.append(steam_root)
+        for vdf in (os.path.join(steam_root, "steamapps", "libraryfolders.vdf"),
+                    os.path.join(steam_root, "config", "libraryfolders.vdf")):
+            if os.path.isfile(vdf):
+                try:
+                    text = open(vdf, "r", encoding="utf-8", errors="ignore").read()
+                    for m in re.finditer(r'"path"\s+"([^"]+)"', text):
+                        libs.append(m.group(1).replace("\\\\", "\\"))
+                except Exception:
+                    pass
+    for p in (r"E:\SteamLibrary", r"D:\SteamLibrary", r"F:\SteamLibrary"):
+        if os.path.isdir(p):
+            libs.append(p)
+    out = []
+    for lib in libs:
+        lib = os.path.normpath(lib)
+        if lib not in out:
+            out.append(lib)
+    return out
+
+
+def discover_exes():
+    found = []
+    for lib in _steam_libraries():
+        common = os.path.join(lib, "steamapps", "common")
+        for folder, exe in GAME_EXES:
+            p = os.path.join(common, folder, exe)
+            if os.path.isfile(p) and p not in found:
+                found.append(p)
+    return found or list(FALLBACK_EXES)
 
 
 def parse_exe(data):
@@ -232,17 +291,28 @@ def status_one(exe):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Kingdom Rush 1/2/3 120 FPS patch")
+    ap = argparse.ArgumentParser(description="Kingdom Rush 1/2/3 120 FPS patch v%s" % VERSION)
     ap.add_argument("--action", choices=["apply", "restore", "status"], default="apply")
     ap.add_argument("--exe", action="append", default=None, help="explicit exe path (repeatable)")
+    ap.add_argument("--no-pause", action="store_true", help="do not wait for Enter when run as exe")
+    ap.add_argument("--version", action="version", version="kr120fps_patch " + VERSION)
     args = ap.parse_args()
-    exes = args.exe if args.exe else DEFAULT_EXES
+    exes = args.exe if args.exe else discover_exes()
+    print("Kingdom Rush 120 FPS Patch v%s" % VERSION)
+    print("Found %d game exe(s):" % len(exes))
+    for e in exes:
+        print("  - %s" % e)
     fn = {"apply": apply_one, "restore": restore_one, "status": status_one}[args.action]
     ok = True
     for exe in exes:
         ok = fn(exe) and ok
     if args.action == "apply" and ok:
-        print("\nAll requested games patched. In the launcher's FPS option pick 120 and press START.")
+        print("\nDone. Launch the game, choose 120 in the launcher's FPS option, then press START.")
+    if getattr(sys, "frozen", False) and not args.no_pause:
+        try:
+            input("\nPress Enter to exit...")
+        except EOFError:
+            pass
 
 
 if __name__ == "__main__":

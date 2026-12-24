@@ -1,5 +1,9 @@
 __pycache__/
 *.pyc
 work/
+build/
+dist/
+*.spec
+build_tmp/
 *.tmp
 *.log
